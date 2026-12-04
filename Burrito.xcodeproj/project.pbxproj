@@ -8,11 +8,13 @@
 
 /* Begin PBXBuildFile section */
 		6B5A10012FA1000100010001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 6B5A10032FA1000100010001 /* Sparkle */; };
+		6B5A10322FA1000100010032 /* KeyboardShortcuts in Frameworks */ = {isa = PBXBuildFile; productRef = 6B5A10312FA1000100010031 /* KeyboardShortcuts */; };
 		6B5A10212FA1000100010021 /* NookApp in Frameworks */ = {isa = PBXBuildFile; productRef = 6B5A10232FA1000100010023 /* NookApp */; };
 		6B5A10112FA1000100010011 /* pdfcpu in Resources */ = {isa = PBXBuildFile; fileRef = 6B5A10132FA1000100010011 /* pdfcpu */; };
 		6B5A10122FA1000100010011 /* pdfcpu-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 6B5A10142FA1000100010011 /* pdfcpu-LICENSE.txt */; };
 		6B0D403D2F957767000AC14A /* ffmpeg in Resources */ = {isa = PBXBuildFile; fileRef = 6B0D403C2F957767000AC14A /* ffmpeg */; };
 		6BD284012F851724003A3C84 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD283EB2F851724003A3C84 /* AppDelegate.swift */; };
+		6B5A10402F9A000000000001 /* ImageKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B5A10412F9A000000000001 /* ImageKit.swift */; };
 		6BD284022F851724003A3C84 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6BD283EC2F851724003A3C84 /* Assets.xcassets */; };
 		6BD284032F851724003A3C84 /* BurritoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD283ED2F851724003A3C84 /* BurritoApp.swift */; };
 		6BD284042F851724003A3C84 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD283EE2F851724003A3C84 /* ContentView.swift */; };
@@ -30,6 +32,7 @@
 		6B0D403C2F957767000AC14A /* ffmpeg */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = ffmpeg; sourceTree = "<group>"; };
 		6BD283EA2F851709003A3C84 /* Burrito.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Burrito.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6BD283EB2F851724003A3C84 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		6B5A10412F9A000000000001 /* ImageKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageKit.swift; sourceTree = "<group>"; };
 		6BD283EC2F851724003A3C84 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6BD283ED2F851724003A3C84 /* BurritoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BurritoApp.swift; sourceTree = "<group>"; };
 		6BD283EE2F851724003A3C84 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -48,6 +51,7 @@
 			files = (
 				6B5A10212FA1000100010021 /* NookApp in Frameworks */,
 				6B5A10012FA1000100010001 /* Sparkle in Frameworks */,
+				6B5A10322FA1000100010032 /* KeyboardShortcuts in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -66,6 +70,7 @@
 			isa = PBXGroup;
 			children = (
 				6BD283EB2F851724003A3C84 /* AppDelegate.swift */,
+				6B5A10412F9A000000000001 /* ImageKit.swift */,
 				6BD283EC2F851724003A3C84 /* Assets.xcassets */,
 				6BD283ED2F851724003A3C84 /* BurritoApp.swift */,
 				6BD283EE2F851724003A3C84 /* ContentView.swift */,
@@ -101,6 +106,7 @@
 			packageProductDependencies = (
 				6B5A10232FA1000100010023 /* NookApp */,
 				6B5A10032FA1000100010001 /* Sparkle */,
+				6B5A10312FA1000100010031 /* KeyboardShortcuts */,
 			);
 			productName = SwishDrop;
 			productReference = 6BD283EA2F851709003A3C84 /* Burrito.app */;
@@ -136,6 +142,7 @@
 			packageReferences = (
 				6B5A10222FA1000100010022 /* XCRemoteSwiftPackageReference "opennook" */,
 				6B5A10022FA1000100010001 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				6B5A10302FA1000100010030 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */,
 			);
 			projectDirPath = "";
 			projectRoot = "";
@@ -168,6 +175,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				6BD284012F851724003A3C84 /* AppDelegate.swift in Sources */,
+				6B5A10402F9A000000000001 /* ImageKit.swift in Sources */,
 				6BD284032F851724003A3C84 /* BurritoApp.swift in Sources */,
 				6BD284042F851724003A3C84 /* ContentView.swift in Sources */,
 				6BD284062F851724003A3C84 /* DropZoneView.swift in Sources */,
@@ -306,7 +314,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -323,7 +331,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 2.3;
+				MARKETING_VERSION = 2.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.arjoon.burrito;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -346,7 +354,7 @@
 				CLANG_ENABLE_MODULES = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
@@ -363,7 +371,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 2.3;
+				MARKETING_VERSION = 2.4;
 				PRODUCT_BUNDLE_IDENTIFIER = com.arjoon.burrito;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -416,6 +424,14 @@
 				minimumVersion = 2.9.3;
 			};
 		};
+		6B5A10302FA1000100010030 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sindresorhus/KeyboardShortcuts";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 3.1.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -428,6 +444,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 6B5A10022FA1000100010001 /* XCRemoteSwiftPackageReference "Sparkle" */;
 			productName = Sparkle;
+		};
+		6B5A10312FA1000100010031 /* KeyboardShortcuts */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6B5A10302FA1000100010030 /* XCRemoteSwiftPackageReference "KeyboardShortcuts" */;
+			productName = KeyboardShortcuts;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

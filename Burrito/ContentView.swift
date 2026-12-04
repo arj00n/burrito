@@ -450,42 +450,8 @@ struct NotchShelfView: View {
         return Color(red: 0.64, green: 0.68, blue: 0.74)
     }
 
-    /// The whole result on one line: the outcome, then the savings whenever there is a
-    /// number worth reporting.
-    ///
-    /// `savingsPercentage` is computed for any batch that processed at least one byte, not
-    /// only for a clean run, so a partial success still gets to report what it did save.
-    private var resultTitle: String {
-        let outcome: String
-        if processor.allSucceeded {
-            outcome = processor.successCount == 1
-                ? "File optimized"
-                : "\(processor.successCount) files optimized"
-        } else if processor.cancelledCount > 0, processor.failureCount == 0 {
-            outcome = "\(processor.successCount) done, \(processor.cancelledCount) cancelled"
-        } else {
-            outcome = "\(processor.failureCount) failed, \(processor.successCount) succeeded"
-        }
-
-        // No savings clause when nothing succeeded, or when the run genuinely saved
-        // nothing - "saved 0%" is worse than silence.
-        guard let savings = processor.savingsPercentage,
-              savings > 0,
-              processor.successCount > 0 else { return outcome }
-
-        return "\(outcome) · saved \(savings)%"
-    }
-
-    /// Detail that used to sit on a second line. One line is the budget now, so the failure
-    /// reason becomes the row's tooltip rather than being dropped - a shell error is the
-    /// only way to find out why a conversion failed.
-    private var resultDetail: String? {
-        if processor.allSucceeded { return nil }
-        if processor.cancelledCount > 0, processor.failureCount == 0 {
-            return "Finished files remain in your save folder."
-        }
-        return processor.firstFailure?.message
-    }
+    private var resultTitle: String { processor.resultSummary }
+    private var resultDetail: String? { processor.resultDetail }
 
     private var primaryDropLabel: String {
         switch processor.detectedMediaType {

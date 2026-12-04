@@ -1,6 +1,15 @@
 {
-  "originHash" : "484ff07180105eb39ef75df3f9692b975407539a3585114d7be7da900c470003",
+  "originHash" : "4fad5f626c6fc5a6770a004fb31ab79e6a90bc4d9b2751f24221304ec3d16766",
   "pins" : [
+    {
+      "identity" : "keyboardshortcuts",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sindresorhus/KeyboardShortcuts",
+      "state" : {
+        "revision" : "772133d9dbe800fdac0473226822994c5c162c58",
+        "version" : "3.1.0"
+      }
+    },
     {
       "identity" : "opennook",
       "kind" : "remoteSourceControl",

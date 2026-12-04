@@ -56,13 +56,43 @@ percentage saved.
 **Settings** opens in its own window — from the gear in the shelf, or
 right-click the menu bar icon → **Settings…** (⌘,). It covers:
 
-- **Display** — show the shelf on the built-in display, an external monitor, or
-  both. External monitors get a notch-style shelf at the top of the screen.
+- **Display** — show the notch shelf on the built-in display, an external
+  monitor, or both, or turn it **off** and run Burrito from Raycast and the menu
+  bar. External monitors get a notch-style shelf at the top of the screen. With
+  the notch off, the menu-bar icon shows a progress ring while a batch runs and a
+  ✓ when it's done.
 - **Saving** — an `Optimized Files` folder beside each original, beside the
-  originals themselves, or ask for a folder each time.
+  originals themselves, or ask for a folder each time. **Web-safe file names**
+  turns `Mac & Cheese (GGN).png` into `mac-and-cheese-ggn.png`.
 - **Conversion** — the engine preset and an optional size ceiling for PDFs.
+- **Shortcuts** — record your own keys for the three actions below.
+- **ImageKit** — your private key (kept in the keychain), the upload folder, and
+  whether to ask for a folder each time.
 - **General** — launch at login and automatic update checks. Available updates
   show at the top of the window.
+
+## Without the shelf
+
+Select files in Finder, then use a shortcut or right-click → **Quick Actions**:
+
+| Action | Shortcut | Result |
+|---|---|---|
+| Optimize | ⌥B | High-quality formats, copied to the clipboard |
+| Optimize for Web | ⌥⇧B | Web formats, copied to the clipboard |
+| Optimize and Upload to ImageKit | ⌃⌥B | Web formats, uploaded to ImageKit |
+
+A small toast under the menu-bar icon shows how it went.
+
+## ImageKit upload
+
+Add a private key in **Settings → ImageKit**. A restricted key with
+**Media management: Read and write** is enough. After an upload, the toast's
+**Copy link** button copies the CDN links. The menu-bar menu keeps your last 5
+uploads under **Recent Uploads**; pick one to copy its links as a set.
+
+- Uploads never replace a file. A taken name becomes `name-2.png`, `name-3.png`.
+- Lotties (`.json`, `.lottie`) upload as they are, with only the web-safe rename.
+- A folder that doesn't exist yet is created.
 
 ## Raycast
 

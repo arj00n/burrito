@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import KeyboardShortcuts
 import ServiceManagement
 import Sparkle
 import SwiftUI
@@ -183,6 +184,13 @@ struct SettingsView: View {
     @AppStorage(OutputLocation.storageKey) private var outputLocation = OutputLocation.optimizedFolder.rawValue
     @AppStorage("enginePreset") private var enginePreset = "balanced"
     @AppStorage("pdfTargetBytes") private var pdfTargetBytes = 0
+    @AppStorage(FileNaming.storageKey) private var webSafeNames = false
+    @AppStorage(ImageKit.folderKey) private var imageKitFolder = ""
+    @AppStorage(ImageKit.asksForFolderKey) private var asksForImageKitFolder = false
+
+    /// Typed key, written to the keychain as it changes; never read back into the field.
+    @State private var imageKitKeyDraft = ""
+    @State private var imageKitKeySaved = ImageKitKey.exists
 
     @State private var hasExternal = DisplayScope.hasExternalDisplay
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -193,12 +201,13 @@ struct SettingsView: View {
     private static let rowInset: CGFloat = 12
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             header
 
             group("Display") {
-                row("Show on") {
-                    Picker("Show on", selection: $displayScope) {
+                row("Notch") {
+                    Picker("Notch", selection: $displayScope) {
+                        Text("Off").tag(DisplayScope.off.rawValue)
                         Text("Built-in").tag(DisplayScope.builtIn.rawValue)
                         Text("External").tag(DisplayScope.external.rawValue)
                         Text("All").tag(DisplayScope.both.rawValue)
@@ -214,18 +223,70 @@ struct SettingsView: View {
             }
 
             group("Saving") {
-                Picker("Save to", selection: $outputLocation) {
-                    radioLabel("Optimized Files folder", "A new folder beside each original")
-                        .tag(OutputLocation.optimizedFolder.rawValue)
-                    radioLabel("Beside the originals", "Same folder, named “name optimized”")
-                        .tag(OutputLocation.besideOriginals.rawValue)
-                    radioLabel("Ask every time", "Pick a folder for each batch")
-                        .tag(OutputLocation.askEveryTime.rawValue)
+                row("Save to") {
+                    Picker("Save to", selection: $outputLocation) {
+                        Text("Optimized Files folder").tag(OutputLocation.optimizedFolder.rawValue)
+                        Text("Beside the originals").tag(OutputLocation.besideOriginals.rawValue)
+                        Text("Ask every time").tag(OutputLocation.askEveryTime.rawValue)
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
                 }
-                .pickerStyle(.radioGroup)
-                .labelsHidden()
-                .padding(.horizontal, Self.rowInset)
-                .padding(.vertical, 10)
+                separator
+                row("Web-safe file names") {
+                    Toggle("Web-safe file names", isOn: $webSafeNames)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                }
+            }
+
+            group("Shortcuts") {
+                row("Optimize selection") { KeyboardShortcuts.Recorder(for: .optimizeSelection) }
+                separator
+                row("Optimize for web") { KeyboardShortcuts.Recorder(for: .optimizeSelectionForWeb) }
+                separator
+                row("Optimize & upload") { KeyboardShortcuts.Recorder(for: .uploadSelection) }
+            }
+
+            group("ImageKit") {
+                row("Private key") {
+                    HStack(spacing: 6) {
+                        if imageKitKeySaved && imageKitKeyDraft.isEmpty {
+                            Button("Remove") {
+                                ImageKitKey.remove()
+                                imageKitKeySaved = false
+                            }
+                            .glassButton()
+                            .controlSize(.small)
+                        }
+                        SecureField(imageKitKeySaved ? "Saved" : "private_…", text: $imageKitKeyDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .frame(width: 170)
+                            .onChange(of: imageKitKeyDraft) { _, key in
+                                guard !key.isEmpty else { return }
+                                ImageKitKey.save(key)
+                                imageKitKeySaved = true
+                            }
+                    }
+                }
+                separator
+                row("Folder") {
+                    TextField("Folder", text: $imageKitFolder, prompt: Text(ImageKit.defaultFolder))
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .labelsHidden()
+                        .frame(width: 170)
+                }
+                separator
+                row("Ask each time") {
+                    Toggle("Ask each time", isOn: $asksForImageKitFolder)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                }
             }
 
             group("Conversion") {
@@ -264,7 +325,7 @@ struct SettingsView: View {
                         .onChange(of: launchAtLogin) { _, enabled in setLaunchAtLogin(enabled) }
                 }
                 separator
-                row("Check for updates automatically") {
+                row("Check for updates") {
                     Toggle("Check for updates automatically", isOn: $updates.checksAutomatically)
                         .toggleStyle(.switch)
                         .controlSize(.mini)
@@ -272,7 +333,7 @@ struct SettingsView: View {
                 }
             }
         }
-        .padding(20)
+        .padding(16)
         .frame(width: 400)
         .fixedSize(horizontal: false, vertical: true)
         // Short and gentle: state changes cross-fade rather than bounce.
@@ -360,15 +421,7 @@ struct SettingsView: View {
             control()
         }
         .padding(.horizontal, Self.rowInset)
-        .frame(minHeight: 36)
-    }
-
-    private func radioLabel(_ title: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: 12))
-            Text(detail).font(.system(size: 10)).foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 2)
+        .frame(minHeight: 30)
     }
 
     private func caption(_ text: String) -> some View {

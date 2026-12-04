@@ -4,6 +4,7 @@ import SwiftUI
 import ServiceManagement
 import Sparkle
 import NookSurface
+import KeyboardShortcuts
 
 extension Notification.Name {
     static let checkForBurritoUpdates = Notification.Name("CheckForBurritoUpdates")
@@ -11,10 +12,30 @@ extension Notification.Name {
     static let showBurritoSettings = Notification.Name("ShowBurritoSettings")
 }
 
+extension KeyboardShortcuts.Name {
+    /// Converts the Finder selection to its high-quality format (PNG, MP4, PDF).
+    static let optimizeSelection = Self(
+        "optimizeSelection",
+        default: .init(.b, modifiers: [.option])
+    )
+    /// Converts the Finder selection to its web format (WebP, WebM, PDF).
+    static let optimizeSelectionForWeb = Self(
+        "optimizeSelectionForWeb",
+        default: .init(.b, modifiers: [.option, .shift])
+    )
+    /// Converts the Finder selection to its web format and uploads it to ImageKit.
+    static let uploadSelection = Self(
+        "uploadSelection",
+        default: .init(.b, modifiers: [.option, .control])
+    )
+}
+
 private typealias BurritoNook = Nook<NotchShelfView, EmptyView, EmptyView>
 
 /// Which displays Burrito puts a shelf on.
 enum DisplayScope: String, CaseIterable {
+    /// No shelf anywhere: Burrito runs from Raycast and the menu bar.
+    case off
     case builtIn
     case external
     case both
@@ -28,6 +49,7 @@ enum DisplayScope: String, CaseIterable {
 
     var title: String {
         switch self {
+        case .off: "Off"
         case .builtIn: "Built-in Display"
         case .external: "External Monitor"
         case .both: "All Displays"
@@ -36,11 +58,14 @@ enum DisplayScope: String, CaseIterable {
 
     func includes(displayID: CGDirectDisplayID) -> Bool {
         switch self {
+        case .off: false
         case .both: true
         case .builtIn: CGDisplayIsBuiltin(displayID) != 0
         case .external: CGDisplayIsBuiltin(displayID) == 0
         }
     }
+
+    var showsShelf: Bool { self != .off }
 
     /// This option needs an external monitor to resolve to anything.
     var requiresExternalDisplay: Bool { self == .external }
@@ -79,6 +104,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let nookPanelIdentifier = "opennook.panel"
 
     private static let loginMenuItemTag = 7_001
+    private static let copyLinksMenuItemTag = 7_002
+
+    /// Let the menu bar settle after wake before replacing the icon.
+    private static let statusItemRebuildDelay: TimeInterval = 2
+
+    private var statusItemRebuild: DispatchWorkItem?
+
+    /// ``watchStatusItem()`` samples Burrito's CPU time this often, and treats this share
+    /// of one core, held for this many samples in a row while idle, as a stuck icon.
+    private static let statusItemWatchInterval: TimeInterval = 10
+    private static let stuckIconLoad = 0.05
+    private static let stuckIconSamples = 3
+
+    /// Set while the menu-bar icon shows a finished batch's result: `true` done, `false`
+    /// failed.
+    private var statusFlash: Bool?
+
+    /// The ImageKit folder the running batch uploads to once it's optimized; nil for an
+    /// ordinary batch.
+    private var pendingUploadFolder: String?
+    /// Lotties picked alongside images, uploaded as-is once the images are optimized.
+    private var pendingPassthrough: [URL] = []
+    /// Share of the current upload sent, shown as the menu-bar progress ring.
+    private var uploadProgress: Double?
+    /// Kept so the menu can copy them again after the toast is gone.
+    private var statusFlashReset: DispatchWorkItem?
+    private static let statusFlashDuration: TimeInterval = 3
 
     /// Backstop cadence for ``sweepOrphanPanels()``.
     private static let orphanSweepInterval: TimeInterval = 3
@@ -116,15 +168,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private lazy var settingsWindow = SettingsWindowController(updates: updates)
 
+    private let toast = StatusToast()
+
     var statusItem: NSStatusItem!
     var rightClickMenu: NSMenu!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         updates.attach(updaterController)
+        setupEntryPoints()
         adoptBalancedEngineDefaultIfNeeded()
         setupNotches()
         setupPresentationObservers()
         setupStatusItem()
+        watchStatusItem()
         showNotch()
 
         NotificationCenter.default.addObserver(
@@ -139,6 +195,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: .showBurritoSettings,
             object: nil
         )
+
+        // Both full system wakes and display-only wakes (36 of the latter in four days
+        // on one machine) re-establish the menu bar's remote rendering contexts.
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            workspace.addObserver(self, selector: #selector(scheduleStatusItemRebuild), name: name, object: nil)
+        }
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleScreenParametersChange),
@@ -167,14 +230,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Displays that should currently carry a shelf: attached, and permitted by the
     /// user's ``DisplayScope``.
     private func eligibleDisplayIDs() -> Set<CGDirectDisplayID> {
+        guard DisplayScope.current.showsShelf else { return [] }
+
         let attached = Set(NSScreen.screens.compactMap(displayID(for:)))
         let scoped = attached.filter { DisplayScope.current.includes(displayID: $0) }
 
-        // Never leave the app with nowhere to draw. "External Monitor" with nothing
-        // plugged in would otherwise hide the shelf completely - and since the settings
-        // live *inside* the shelf, that is a one-way trap with no way back. Fall back to
-        // every attached display; the moment a monitor appears, `syncNooks` moves the
-        // shelf there and honours the choice properly.
+        // "External Monitor" with nothing plugged in shows the shelf on what is attached
+        // rather than nowhere; the moment a monitor appears, `syncNooks` moves it there.
+        // Turning the shelf off is what `.off` is for.
         return scoped.isEmpty ? attached : scoped
     }
 
@@ -300,9 +363,383 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] processing in self?.setProcessingPresentation(processing) }
             .store(in: &cancellables)
 
+        observeBatches()
         observeDisplayScope()
         observePanelResizes()
         setupEarlyDragMonitors()
+    }
+
+    /// Menu-bar progress while a batch runs, and a notification when one finishes with the
+    /// shelf switched off.
+    private func observeBatches() {
+        // `receive(on:)` hops past `@Published`'s will-set, so the processor's computed
+        // state (progress, counts) already reflects the new value when this runs.
+        Publishers.CombineLatest(processor.$isBatchRunning, processor.$jobs)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _, _ in self?.renderStatusIcon() }
+            .store(in: &cancellables)
+
+        processor.$isBatchRunning
+            .removeDuplicates()
+            .dropFirst()
+            .filter { !$0 }
+            // One hop further: the processor copies results to the clipboard just after
+            // clearing `isBatchRunning`.
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.batchDidFinish() }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func batchDidFinish() {
+        if let folder = pendingUploadFolder {
+            pendingUploadFolder = nil
+            uploadBatchResults(to: folder)
+            return
+        }
+        guard !DisplayScope.current.showsShelf, processor.totalCount > 0 else { return }
+
+        // A toast under the icon rather than a system notification: macOS refuses
+        // notifications from ad-hoc-signed apps (UNErrorDomain 1), and Burrito is one.
+        let success = processor.failureCount == 0
+        flashStatusIcon(success: success)
+        if let button = statusItem?.button {
+            toast.show(
+                success: success,
+                title: processor.resultSummary,
+                detail: processor.resultsCopied ? "Copied" : processor.resultDetail,
+                below: button,
+                reveal: processor.outputURLs
+            )
+        }
+
+        // Nothing will ever show these results, and they would greet the user if the
+        // shelf were switched back on later.
+        processor.dismissBatchResults()
+    }
+
+    private func renderStatusIcon() {
+        guard let button = statusItem?.button else { return }
+        if processor.isBatchRunning {
+            button.image = Self.progressIcon(processor.batchProgress)
+        } else if let uploadProgress {
+            button.image = Self.progressIcon(uploadProgress)
+        } else if let flash = statusFlash {
+            button.image = NSImage(
+                systemSymbolName: flash ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                accessibilityDescription: flash ? "Done" : "Failed"
+            )
+        } else {
+            button.image = Self.menuBarIcon()
+        }
+    }
+
+    /// Show a brief done/failed mark in place of the icon.
+    private func flashStatusIcon(success: Bool) {
+        statusFlashReset?.cancel()
+        statusFlash = success
+        renderStatusIcon()
+
+        let reset = DispatchWorkItem { [weak self] in
+            self?.statusFlash = nil
+            self?.renderStatusIcon()
+        }
+        statusFlashReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.statusFlashDuration, execute: reset)
+    }
+
+    private static func menuBarIcon() -> NSImage? {
+        if let icon = NSImage(named: "MenuIcon")?.copy() as? NSImage {
+            icon.isTemplate = true
+            icon.size = NSSize(width: 18, height: 18)
+            return icon
+        }
+        return NSImage(systemSymbolName: "star.fill", accessibilityDescription: "Burrito")
+    }
+
+    /// A template progress ring, so it follows the menu bar's light/dark appearance.
+    private static func progressIcon(_ progress: Double) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            let ring = rect.insetBy(dx: 2.5, dy: 2.5)
+
+            let track = NSBezierPath(ovalIn: ring)
+            track.lineWidth = 2
+            NSColor.black.withAlphaComponent(0.25).setStroke()
+            track.stroke()
+
+            // A sliver at 0% so a just-started batch still reads as "working".
+            let fraction = min(max(progress, 0.06), 1)
+            let arc = NSBezierPath()
+            arc.appendArc(
+                withCenter: NSPoint(x: rect.midX, y: rect.midY),
+                radius: ring.width / 2,
+                startAngle: 90,
+                endAngle: 90 - (360 * fraction),
+                clockwise: true
+            )
+            arc.lineWidth = 2
+            arc.lineCapStyle = .round
+            NSColor.black.setStroke()
+            arc.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    // MARK: Ways in that don't need the shelf
+
+    /// Finder Quick Actions (Services) and the global shortcuts.
+    private func setupEntryPoints() {
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
+
+        KeyboardShortcuts.onKeyUp(for: .optimizeSelection) { [weak self] in
+            self?.optimizeFinderSelection(strategy: .highQuality)
+        }
+        KeyboardShortcuts.onKeyUp(for: .optimizeSelectionForWeb) { [weak self] in
+            self?.optimizeFinderSelection(strategy: .webOptimized)
+        }
+        KeyboardShortcuts.onKeyUp(for: .uploadSelection) { [weak self] in
+            self?.withFinderSelection { self?.startUpload($0) }
+        }
+    }
+
+    /// Start a batch from outside the shelf. Results go to the clipboard, like the Raycast
+    /// commands.
+    @discardableResult
+    private func startExternalBatch(_ urls: [URL], strategy: ProcessingStrategy, copyResults: Bool) -> Bool {
+        guard !urls.isEmpty,
+              !processor.isBatchRunning,
+              !notchInteraction.isDraggingResults,
+              !containsCurrentOutput(urls) else {
+            NSSound.beep()
+            return false
+        }
+        processor.processDroppedURLs(urls, strategy: strategy, copyResultsOnSuccess: copyResults)
+        return true
+    }
+
+    // Finder → right-click → Quick Actions. Declared under NSServices in Info.plist.
+    @objc(optimizeFiles:userData:error:)
+    func optimizeFiles(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        startExternalBatch(Self.fileURLs(on: pboard), strategy: .highQuality, copyResults: true)
+    }
+
+    @objc(optimizeFilesForWeb:userData:error:)
+    func optimizeFilesForWeb(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        startExternalBatch(Self.fileURLs(on: pboard), strategy: .webOptimized, copyResults: true)
+    }
+
+    @objc(uploadFiles:userData:error:)
+    func uploadFiles(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        let urls = Self.fileURLs(on: pboard)
+        // Off the service call: the folder prompt is modal, and Finder waits on the call.
+        DispatchQueue.main.async { self.startUpload(urls) }
+    }
+
+    private static func fileURLs(on pboard: NSPasteboard) -> [URL] {
+        (pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    }
+
+    /// The global shortcut: whatever is selected in Finder, the same set the Raycast
+    /// commands act on.
+    private func optimizeFinderSelection(strategy: ProcessingStrategy) {
+        withFinderSelection { self.startExternalBatch($0, strategy: strategy, copyResults: true) }
+    }
+
+    private func withFinderSelection(_ body: ([URL]) -> Void) {
+        switch Self.finderSelection() {
+        case .success(let urls) where !urls.isEmpty:
+            body(urls)
+        case .success:
+            NSSound.beep()
+        case .failure(let code):
+            NSSound.beep()
+            // -1743: the user hasn't allowed Burrito to control Finder. Without this the
+            // shortcut would just beep forever with no way to find out why.
+            if code == -1743,
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    private enum FinderSelection { case success([URL]), failure(Int) }
+
+    // MARK: ImageKit
+
+    /// Optimize for the web, then upload the results to ImageKit (``uploadBatchResults``
+    /// runs when the batch finishes).
+    private func startUpload(_ urls: [URL]) {
+        guard uploadProgress == nil else { return NSSound.beep() }
+        guard ImageKitKey.exists else {
+            showToast(success: false, title: "Add your ImageKit key", detail: nil)
+            showSettings()
+            return
+        }
+
+        var folder = ImageKit.folder
+        if ImageKit.asksForFolder {
+            guard let chosen = Self.askForUploadFolder(default: folder) else { return }
+            folder = chosen
+        }
+        let passthrough = urls.filter(ImageKit.isPassthrough)
+        let toOptimize = urls.filter { !ImageKit.isPassthrough($0) }
+        guard !toOptimize.isEmpty else {
+            return upload(passthrough: passthrough, to: folder)
+        }
+        pendingUploadFolder = folder
+        pendingPassthrough = passthrough
+        if !startExternalBatch(toOptimize, strategy: .webOptimized, copyResults: false) {
+            pendingUploadFolder = nil
+            pendingPassthrough = []
+        }
+    }
+
+    private static func askForUploadFolder(default folder: String) -> String? {
+        let alert = NSAlert()
+        alert.messageText = "Upload to ImageKit"
+        alert.addButton(withTitle: "Upload")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: folder)
+        field.placeholderString = ImageKit.defaultFolder
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 22)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let chosen = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return chosen.isEmpty ? ImageKit.defaultFolder : chosen
+    }
+
+    private func uploadBatchResults(to folder: String) {
+        let optimized = processor.outputURLs
+        let failedToOptimize = processor.failureCount
+        let optimizeSummary = processor.resultSummary
+        if !DisplayScope.current.showsShelf { processor.dismissBatchResults() }
+        let passthrough = pendingPassthrough
+        pendingPassthrough = []
+
+        guard !optimized.isEmpty || !passthrough.isEmpty else {
+            flashStatusIcon(success: false)
+            showToast(success: false, title: optimizeSummary, detail: "Nothing to upload")
+            return
+        }
+        upload(
+            optimized.map { ($0, nil) } + passthrough.map { ($0, ImageKit.passthroughName(for: $0)) },
+            to: folder,
+            alreadyFailed: failedToOptimize
+        )
+    }
+
+    private func upload(passthrough files: [URL], to folder: String) {
+        upload(files.map { ($0, ImageKit.passthroughName(for: $0)) }, to: folder, alreadyFailed: 0)
+    }
+
+    /// Upload each file under its name (nil keeps the file's own), one at a time, with
+    /// the progress ring in the menu bar.
+    private func upload(_ uploads: [(file: URL, name: String?)], to folder: String, alreadyFailed: Int) {
+        let files = uploads.map(\.file)
+        guard let key = ImageKitKey.read() else {
+            flashStatusIcon(success: false)
+            showToast(success: false, title: "Couldn’t read your ImageKit key", detail: nil, reveal: files)
+            return
+        }
+
+        uploadProgress = 0
+        renderStatusIcon()
+        Task {
+            var links: [URL] = []
+            var firstError: String?
+            for (index, item) in uploads.enumerated() {
+                do {
+                    links.append(try await ImageKit.upload(item.file, named: item.name, to: folder, privateKey: key))
+                } catch {
+                    firstError = firstError ?? error.localizedDescription
+                }
+                uploadProgress = Double(index + 1) / Double(uploads.count)
+                renderStatusIcon()
+            }
+            uploadProgress = nil
+            finishUpload(links: links, total: uploads.count + alreadyFailed, error: firstError, folder: folder, files: files)
+        }
+    }
+
+    private func finishUpload(links: [URL], total: Int, error: String?, folder: String, files: [URL]) {
+        RecentUploads.add(links)
+        let success = links.count == total
+        flashStatusIcon(success: success)
+
+        let title: String
+        let detail: String?
+        if success {
+            title = links.count == 1 ? "Uploaded to ImageKit" : "\(links.count) files uploaded"
+            detail = links.count == 1 ? links[0].path : folder
+        } else {
+            title = links.isEmpty ? "Upload failed" : "\(links.count) of \(total) uploaded"
+            detail = error
+        }
+        let copy = links.isEmpty ? nil : StatusToast.Action(title: links.count == 1 ? "Copy link" : "Copy links") {
+            Self.copyLinks(links)
+        }
+        showToast(success: success, title: title, detail: detail, reveal: files, action: copy)
+    }
+
+    private static func copyLinks(_ links: [URL]) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(links.map(\.absoluteString).joined(separator: "\n"), forType: .string)
+    }
+
+    @objc private func copyRecentUpload(_ sender: NSMenuItem) {
+        guard let links = sender.representedObject as? [URL] else { return }
+        Self.copyLinks(links)
+        flashStatusIcon(success: true)
+    }
+
+    /// Newest first. Each row copies the whole set of links that upload produced.
+    private func recentUploadsMenu() -> NSMenu {
+        let menu = NSMenu()
+        let ago = RelativeDateTimeFormatter()
+        ago.unitsStyle = .short
+        for upload in RecentUploads.all {
+            let first = upload.links[0].lastPathComponent
+            let title = upload.links.count == 1 ? first : "\(first) + \(upload.links.count - 1) more"
+            let item = NSMenuItem(title: title, action: #selector(copyRecentUpload(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = upload.links
+            item.subtitle = ago.localizedString(for: upload.date, relativeTo: Date())
+            item.toolTip = upload.links.map(\.absoluteString).joined(separator: "\n")
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func showToast(success: Bool, title: String, detail: String?, reveal: [URL] = [], action: StatusToast.Action? = nil) {
+        guard let button = statusItem?.button else { return }
+        toast.show(success: success, title: title, detail: detail, below: button, reveal: reveal, action: action)
+    }
+
+    private static func finderSelection() -> FinderSelection {
+        let source = """
+        tell application "Finder"
+            set paths to {}
+            repeat with anItem in (get selection)
+                set end of paths to POSIX path of (anItem as alias)
+            end repeat
+            return paths
+        end tell
+        """
+        var error: NSDictionary?
+        guard let result = NSAppleScript(source: source)?.executeAndReturnError(&error) else {
+            return .failure((error?[NSAppleScript.errorNumber] as? Int) ?? 0)
+        }
+        guard result.numberOfItems > 0 else { return .success([]) }
+        let urls = (1...result.numberOfItems).compactMap { index in
+            result.atIndex(index)?.stringValue.map { URL(fileURLWithPath: $0) }
+        }
+        return .success(urls)
     }
 
     /// Apply the display setting the moment it changes, without a relaunch.
@@ -311,7 +748,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .publisher(for: UserDefaults.didChangeNotification)
             .map { _ in DisplayScope.current }
             .removeDuplicates()
-            .sink { [weak self] _ in
+            .sink { [weak self] scope in
                 guard let self else { return }
                 self.syncNooks()
                 self.reassertAllChromeGeometry()
@@ -378,8 +815,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             nook.configureWindow { live.insert(ObjectIdentifier($0)) }
         }
 
+        // Only visible ones: an orphan that is already ordered out covers nothing, and
+        // closing it again every tick is a window-server transaction for no reason.
         for window in NSApp.windows
         where window.accessibilityIdentifier() == Self.nookPanelIdentifier
+            && window.isVisible
             && !live.contains(ObjectIdentifier(window)) {
             window.orderOut(nil)
             window.close()
@@ -390,17 +830,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         guard let button = statusItem.button else { return }
-        if let customIcon = NSImage(named: "MenuIcon") {
-            customIcon.isTemplate = true
-            customIcon.size = NSSize(width: 18, height: 18)
-            button.image = customIcon
-        } else {
-            button.image = NSImage(systemSymbolName: "star.fill", accessibilityDescription: "Burrito")
-        }
-
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.action = #selector(handleMenuClick(_:))
         setupRightClickMenu()
+        // Also restores the progress ring if the item is rebuilt mid-batch after a wake.
+        renderStatusIcon()
     }
 
     private func setupRightClickMenu() {
@@ -415,6 +849,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         loginItem.tag = Self.loginMenuItemTag
         rightClickMenu.addItem(loginItem)
         rightClickMenu.addItem(.separator())
+
+        let copyLinksItem = NSMenuItem(title: "Recent Uploads", action: nil, keyEquivalent: "")
+        copyLinksItem.tag = Self.copyLinksMenuItemTag
+        copyLinksItem.isHidden = true
+        rightClickMenu.addItem(copyLinksItem)
 
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
         settingsItem.target = self
@@ -435,10 +874,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func handleMenuClick(_ sender: AnyObject?) {
         guard let event = NSApp.currentEvent else { return }
 
-        if event.type == .rightMouseUp {
+        // With the shelf off there is nothing for a left click to open, so both buttons
+        // bring up the menu.
+        if event.type == .rightMouseUp || !DisplayScope.current.showsShelf {
             // Settings can toggle this too, so read the real state each time.
             rightClickMenu.item(withTag: Self.loginMenuItemTag)?.state =
                 SMAppService.mainApp.status == .enabled ? .on : .off
+            if let recent = rightClickMenu.item(withTag: Self.copyLinksMenuItemTag) {
+                recent.submenu = recentUploadsMenu()
+                recent.isHidden = recent.submenu?.items.isEmpty ?? true
+            }
             statusItem.menu = rightClickMenu
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
@@ -538,6 +983,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.show()
     }
 
+    /// Replace the menu-bar icon with a fresh one after the Mac or its displays wake.
+    ///
+    /// Wakes re-establish the menu bar's remote rendering contexts, a likely moment for
+    /// the icon to fall into the loop described in ``watchStatusItem()``. Debounced,
+    /// because a single wake delivers several notifications.
+    @objc private func scheduleStatusItemRebuild() {
+        statusItemRebuild?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.rebuildStatusItem() }
+        statusItemRebuild = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.statusItemRebuildDelay, execute: work)
+    }
+
+    /// Replace the menu-bar icon whenever it gets stuck in a redraw loop.
+    ///
+    /// macOS 26 draws menu-bar icons in another process and tells the owning app about
+    /// changes through "remote context" notifications. Burrito's icon can fall into a
+    /// loop with the window server: each notification makes AppKit rebuild the icon
+    /// window's tracking areas and cursor rects and commit, and the commit provokes the
+    /// next notification. Caught live after a week of uptime: 16-24% CPU with nothing
+    /// running, every frame in that loop. Each pass resets cursor rects from the
+    /// background, so the app under the pointer set its I-beam or hand and Burrito's
+    /// pass put the arrow back - the pointer flicker, settling on the arrow when the
+    /// pointer stopped. Hiding the icon took the CPU to 0 and showing it again restarted
+    /// the loop; replacing the status item ended it for good.
+    ///
+    /// What first trips the loop is unknown - it has started between wakes too - so this
+    /// watches for its signature instead: sustained CPU while idle. Idle Burrito sits at
+    /// 0%, so the threshold is far above noise and far below the loop.
+    private func watchStatusItem() {
+        var lastCPU = Self.processCPUTime()
+        var hotSamples = 0
+        Timer.publish(every: Self.statusItemWatchInterval, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let cpu = Self.processCPUTime()
+                let load = (cpu - lastCPU) / Self.statusItemWatchInterval
+                lastCPU = cpu
+
+                // Batches encode on background threads, and an open shelf or Settings
+                // window animates - both legitimately use CPU.
+                let idle = !processor.isBatchRunning && uploadProgress == nil && !NSApp.isActive
+                hotSamples = idle && load > Self.stuckIconLoad ? hotSamples + 1 : 0
+                guard hotSamples >= Self.stuckIconSamples else { return }
+                hotSamples = 0
+                Self.log(String(format: "status item stuck at %.0f%% CPU - rebuilding", load * 100))
+                rebuildStatusItem()
+            }
+            .store(in: &cancellables)
+    }
+
+    private static func processCPUTime() -> TimeInterval {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        func seconds(_ time: timeval) -> TimeInterval {
+            TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / 1_000_000
+        }
+        return seconds(usage.ru_utime) + seconds(usage.ru_stime)
+    }
+
+    /// One line per event in ~/Library/Logs/Burrito/burrito.log, so a recurrence leaves
+    /// a timestamp to line up against whatever else happened then.
+    private static func log(_ message: String) {
+        let url = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/Burrito/burrito.log")
+        let line = "\(ISO8601DateFormatter().string(from: Date()))  \(message)\n"
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard let data = line.data(using: .utf8) else { return }
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile(); handle.write(data); try? handle.close()
+            } else {
+                try? data.write(to: url)
+            }
+        }
+    }
+
+    private func rebuildStatusItem() {
+        // Never pull the icon out from under an open menu.
+        guard statusItem?.menu == nil else { return }
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
+        setupStatusItem()
+    }
+
     private var preferredNotchScreen: NSScreen? {
         NSScreen.screens.first { screen in
             guard let left = screen.auxiliaryTopLeftArea,
@@ -627,7 +1156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func beginEarlyDragPolling() {
-        guard dragPollTimer == nil else { return }
+        guard dragPollTimer == nil, DisplayScope.current.showsShelf else { return }
         dragPasteboardChangeCount = dragPasteboard.changeCount
         earlyFileDragDetected = false
 
@@ -931,5 +1460,202 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func quitApp() {
         NSApplication.shared.terminate(nil)
+    }
+}
+
+/// A small glass pill that drops from the menu-bar icon when a batch finishes with the
+/// shelf off. Doesn't take focus, stays while hovered, and reveals the files on click.
+final class StatusToast {
+    private static let visibleFor: TimeInterval = 3.5
+    /// The pill sits 8 pt inside its panel (room for the glass edge), so a flush panel
+    /// already leaves an 8 pt gap under the menu bar.
+    private static let gapBelowMenuBar: CGFloat = 0
+
+    /// Long enough to reach for the button.
+    private static let visibleWithActionFor: TimeInterval = 6
+
+    /// A button on the toast, such as copying upload links.
+    struct Action {
+        let title: String
+        let perform: () -> Void
+    }
+
+    private var panel: NSPanel?
+    private var dismissal: DispatchWorkItem?
+    private var reveal: [URL] = []
+
+    func show(
+        success: Bool,
+        title: String,
+        detail: String?,
+        below button: NSStatusBarButton,
+        reveal: [URL],
+        action: Action? = nil
+    ) {
+        close(animated: false)
+        guard let anchor = button.window?.frame, let screen = button.window?.screen ?? NSScreen.main else { return }
+        self.reveal = reveal
+
+        let view = StatusToastView(
+            success: success,
+            title: title,
+            detail: detail,
+            action: action.map { action in
+                StatusToast.Action(title: action.title) { [weak self] in
+                    action.perform()
+                    self?.close(after: 0.8)
+                }
+            },
+            onClick: { [weak self] in self?.revealAndClose() }
+        )
+        let hosting = ClickThroughHostingView(rootView: view)
+        let size = hosting.fittingSize
+
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.contentView = hosting
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .statusBar
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenAuxiliary]
+
+        // Centred under the icon, kept on screen.
+        let visible = screen.visibleFrame
+        let x = min(max(anchor.midX - (size.width / 2), visible.minX + 6), visible.maxX - size.width - 6)
+        let finalOrigin = NSPoint(x: x.rounded(), y: (anchor.minY - Self.gapBelowMenuBar - size.height).rounded())
+
+        // Subtle: a short fade with a 4 pt drop, nothing that bounces.
+        panel.setFrameOrigin(NSPoint(x: finalOrigin.x, y: finalOrigin.y + 4))
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(NSRect(origin: finalOrigin, size: size), display: true)
+            panel.animator().alphaValue = 1
+        }
+
+        self.panel = panel
+        scheduleDismissal(after: action == nil ? Self.visibleFor : Self.visibleWithActionFor)
+    }
+
+    /// Close shortly, even under the pointer - the pointer is there because it just
+    /// pressed the button.
+    private func close(after delay: TimeInterval) {
+        dismissal?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.close(animated: true) }
+        dismissal = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func scheduleDismissal(after delay: TimeInterval) {
+        dismissal?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let panel = self.panel else { return }
+            // Don't pull it out from under a pointer that is reading it.
+            if panel.frame.contains(NSEvent.mouseLocation) {
+                self.scheduleDismissal(after: 1)
+            } else {
+                self.close(animated: true)
+            }
+        }
+        dismissal = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func revealAndClose() {
+        let existing = reveal.filter { FileManager.default.fileExists(atPath: $0.path) }
+        if !existing.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(existing) }
+        close(animated: true)
+    }
+
+    private func close(animated: Bool) {
+        dismissal?.cancel()
+        dismissal = nil
+        guard let panel else { return }
+        self.panel = nil
+        guard animated else { panel.close(); return }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.25
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { panel.close() })
+    }
+}
+
+/// Takes the first click even though the panel never becomes key - otherwise the click
+/// that's meant to reveal the files would only activate the window.
+private final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private struct StatusToastView: View {
+    let success: Bool
+    let title: String
+    let detail: String?
+    let action: StatusToast.Action?
+    let onClick: () -> Void
+
+    @State private var acted = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(success ? Color.green : Color.orange)
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: 280, alignment: .leading)
+            .fixedSize(horizontal: true, vertical: false)
+
+            if let action {
+                Button(acted ? "Copied" : action.title) {
+                    guard !acted else { return }
+                    acted = true
+                    action.perform()
+                }
+                .glassButton()
+                .controlSize(.small)
+                .padding(.leading, 4)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .modifier(ToastSurface())
+        .contentShape(Capsule())
+        .onTapGesture(perform: onClick)
+        // Room for the glass edge and shadow, so neither is clipped by the panel.
+        .padding(8)
+    }
+}
+
+/// Liquid Glass on macOS 26+, a material capsule before that.
+private struct ToastSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: .capsule)
+        } else {
+            content
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+        }
     }
 }

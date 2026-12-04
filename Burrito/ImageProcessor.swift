@@ -34,6 +34,27 @@ enum OutputLocation: String, CaseIterable {
     }
 }
 
+/// Output names in the lowercase, hyphenated form web assets use:
+/// "Chicken Biryani (GGN)" becomes "chicken-biryani-ggn", "Mac & Cheese" "mac-and-cheese".
+/// Stored under `"webSafeFileNames"`; off keeps the original name.
+enum FileNaming {
+    static let storageKey = "webSafeFileNames"
+
+    static var isWebSafe: Bool { UserDefaults.standard.bool(forKey: storageKey) }
+
+    static func webSafe(_ name: String) -> String {
+        // "%20" in names copied out of a URL is a space, not "20".
+        let parts = (name.removingPercentEncoding ?? name)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            .lowercased()
+            .replacingOccurrences(of: "&", with: " and ")
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        // A name made only of symbols has nothing to keep; leave it as it was.
+        return parts.isEmpty ? name : parts.joined(separator: "-")
+    }
+}
+
 enum ProcessingStrategy: Equatable {
     case highQuality
     case webOptimized
@@ -154,6 +175,34 @@ final class ImageProcessor: ObservableObject {
             if case let .failed(failure) = $0.state { return failure }
             return nil
         }.first
+    }
+
+    /// The whole result on one line: the outcome, then the savings whenever there is a
+    /// number worth reporting. Shared by the shelf and the finished-batch notification.
+    ///
+    /// `savingsPercentage` is computed for any batch that processed at least one byte, not
+    /// only for a clean run, so a partial success still gets to report what it did save.
+    var resultSummary: String {
+        let outcome: String
+        if allSucceeded {
+            outcome = successCount == 1 ? "File optimized" : "\(successCount) files optimized"
+        } else if cancelledCount > 0, failureCount == 0 {
+            outcome = "\(successCount) done, \(cancelledCount) cancelled"
+        } else {
+            outcome = "\(failureCount) failed, \(successCount) succeeded"
+        }
+
+        // No savings clause when nothing succeeded, or when the run genuinely saved
+        // nothing - "saved 0%" is worse than silence.
+        guard let savings = savingsPercentage, savings > 0, successCount > 0 else { return outcome }
+        return "\(outcome) · saved \(savings)%"
+    }
+
+    /// Why a run didn't fully succeed, when there is something to say.
+    var resultDetail: String? {
+        if allSucceeded { return nil }
+        if cancelledCount > 0, failureCount == 0 { return "Finished files remain in your save folder." }
+        return firstFailure?.message
     }
 
     func previewMediaType(from urls: [URL]) {
@@ -648,12 +697,16 @@ final class ImageProcessor: ObservableObject {
             ))
         }
 
+        let webSafe = FileNaming.isWebSafe
         let sourceBaseName = sourceURL.deletingPathExtension().lastPathComponent
-        let outputBaseName = marksOptimized ? "\(sourceBaseName) optimized" : sourceBaseName
+        let baseName = webSafe ? FileNaming.webSafe(sourceBaseName) : sourceBaseName
+        let separator = webSafe ? "-" : " "
+        let outputBaseName = marksOptimized ? "\(baseName)\(separator)optimized" : baseName
         let finalURL = reservesOutputName
             ? reserveOutputURL(
                 in: optimizedDirectory,
                 baseName: outputBaseName,
+                separator: separator,
                 extension: targetFormat.fileExtension
             )
             : optimizedDirectory
@@ -850,7 +903,7 @@ final class ImageProcessor: ObservableObject {
         }
     }
 
-    private func reserveOutputURL(in directory: URL, baseName: String, extension fileExtension: String) -> URL {
+    private func reserveOutputURL(in directory: URL, baseName: String, separator: String, extension fileExtension: String) -> URL {
         outputLock.lock()
         defer { outputLock.unlock() }
 
@@ -858,7 +911,7 @@ final class ImageProcessor: ObservableObject {
         var suffix = 2
         while FileManager.default.fileExists(atPath: candidate.path)
                 || !FileManager.default.createFile(atPath: candidate.path, contents: Data()) {
-            candidate = directory.appendingPathComponent("\(baseName) \(suffix)").appendingPathExtension(fileExtension)
+            candidate = directory.appendingPathComponent("\(baseName)\(separator)\(suffix)").appendingPathExtension(fileExtension)
             suffix += 1
         }
         return candidate
