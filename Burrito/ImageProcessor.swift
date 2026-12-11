@@ -247,12 +247,14 @@ final class ImageProcessor: ObservableObject {
         _ droppedURLs: [URL],
         strategy: ProcessingStrategy,
         forcedTargetFormat: TargetFormat? = nil,
-        copyResultsOnSuccess: Bool = false
+        copyResultsOnSuccess: Bool = false,
+        into directory: URL? = nil
     ) {
         guard !isBatchRunning else { return }
 
-        guard OutputLocation.current == .askEveryTime else {
-            batchOutputDirectory = nil
+        // A caller that names the folder (the command line) never sees the folder prompt.
+        guard OutputLocation.current == .askEveryTime, directory == nil else {
+            batchOutputDirectory = directory
             startBatch(droppedURLs, strategy: strategy,
                        forcedTargetFormat: forcedTargetFormat,
                        copyResultsOnSuccess: copyResultsOnSuccess)

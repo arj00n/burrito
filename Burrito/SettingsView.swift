@@ -191,6 +191,7 @@ struct SettingsView: View {
     /// Typed key, written to the keychain as it changes; never read back into the field.
     @State private var imageKitKeyDraft = ""
     @State private var imageKitKeySaved = ImageKitKey.exists
+    @State private var confirmsKeyRemoval = false
 
     @State private var hasExternal = DisplayScope.hasExternalDisplay
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -254,12 +255,16 @@ struct SettingsView: View {
                 row("Private key") {
                     HStack(spacing: 6) {
                         if imageKitKeySaved && imageKitKeyDraft.isEmpty {
-                            Button("Remove") {
-                                ImageKitKey.remove()
-                                imageKitKeySaved = false
-                            }
-                            .glassButton()
-                            .controlSize(.small)
+                            // Bordered, not glass: the glass style drew this label blank.
+                            Button("Remove") { confirmsKeyRemoval = true }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .confirmationDialog("Remove ImageKit key?", isPresented: $confirmsKeyRemoval) {
+                                    Button("Remove", role: .destructive) {
+                                        ImageKitKey.remove()
+                                        imageKitKeySaved = false
+                                    }
+                                }
                         }
                         SecureField(imageKitKeySaved ? "Saved" : "private_…", text: $imageKitKeyDraft)
                             .textFieldStyle(.roundedBorder)

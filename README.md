@@ -94,6 +94,24 @@ uploads under **Recent Uploads**; pick one to copy its links as a set.
 - Lotties (`.json`, `.lottie`) upload as they are, with only the web-safe rename.
 - A folder that doesn't exist yet is created.
 
+## Command line and Claude Code
+
+The same upload runs without any UI, from Terminal or an agent:
+
+```bash
+/Applications/Burrito.app/Contents/MacOS/Burrito upload FILE… [--folder PATH] [--as-is] [--json]
+```
+
+It prints one link per line (`--json` for a file-to-link map). `--as-is` skips
+optimization. It uses the key and folder from Settings and shows up in
+**Recent Uploads**.
+
+To let Claude Code sessions use it, install the included skill:
+
+```bash
+mkdir -p ~/.claude/skills && cp -R claude-skill/burrito-upload ~/.claude/skills/
+```
+
 ## Raycast
 
 The included Raycast extension adds `PNG`, `WebP`, `PDF`, `WebM`, `MP4`, and a

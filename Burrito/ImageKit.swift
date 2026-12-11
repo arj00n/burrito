@@ -33,7 +33,16 @@ enum ImageKit {
         return "\(stem).\(file.pathExtension.lowercased())"
     }
 
-    private static let endpoint = URL(string: "https://upload.imagekit.io/api/v1/files/upload")!
+    private static let endpoint: URL = {
+        let production = URL(string: "https://upload.imagekit.io/api/v1/files/upload")!
+        #if DEBUG
+        // Tests point Debug builds at a local fake; Release always talks to ImageKit.
+        if let override = ProcessInfo.processInfo.environment["BURRITO_IMAGEKIT_ENDPOINT"].flatMap(URL.init(string:)) {
+            return override
+        }
+        #endif
+        return production
+    }()
 
     enum UploadError: LocalizedError {
         case rejected(status: Int, message: String)
