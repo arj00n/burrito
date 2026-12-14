@@ -255,10 +255,11 @@ struct SettingsView: View {
                 row("Private key") {
                     HStack(spacing: 6) {
                         if imageKitKeySaved && imageKitKeyDraft.isEmpty {
-                            // Bordered, not glass: the glass style drew this label blank.
+                            // Fixed size: the row squeezed this button until its label vanished.
                             Button("Remove") { confirmsKeyRemoval = true }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
+                                .fixedSize()
                                 .confirmationDialog("Remove ImageKit key?", isPresented: $confirmsKeyRemoval) {
                                     Button("Remove", role: .destructive) {
                                         ImageKitKey.remove()
