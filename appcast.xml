@@ -3,13 +3,13 @@
     <channel>
         <title>Burrito</title>
         <item>
-            <title>2.4.1</title>
-            <pubDate>Fri, 11 Dec 2026 17:42:21 +0530</pubDate>
-            <sparkle:version>8</sparkle:version>
-            <sparkle:shortVersionString>2.4.1</sparkle:shortVersionString>
+            <title>2.4.2</title>
+            <pubDate>Mon, 14 Dec 2026 14:51:27 +0530</pubDate>
+            <sparkle:version>9</sparkle:version>
+            <sparkle:shortVersionString>2.4.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/arj00n/burrito/releases/download/v2.4.1/Burrito-2.4.1.zip" length="33440769" type="application/octet-stream" sparkle:edSignature="7vjbIILUhqh1SQKFStU9A772JwrhTx21P422YMOOLw097BnFI0R1itL+T6fYSIIFnumaOLIJ/SRqmdG8NDfvAA=="/>
+            <enclosure url="https://github.com/arj00n/burrito/releases/download/v2.4.2/Burrito-2.4.2.zip" length="33441145" type="application/octet-stream" sparkle:edSignature="7Xvg+exExRwrFQyLHNs2HSvkAGU7R3oXOwSyzSRN9R/vza6DR5igbCxBsKNZTOSgizAs9SSTpebmtSq3aDqVCQ=="/>
         </item>
     </channel>
 </rss>
